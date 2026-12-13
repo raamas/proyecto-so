@@ -1,0 +1,43 @@
+# ------------------------- Node / Next.js -----------------------------------
+node_modules/
+.next/
+out/
+build/
+dist/
+*.tsbuildinfo
+
+# ------------------------- Variables de entorno -----------------------------
+.env
+.env.local
+.env.*.local
+
+# ------------------------- Logs y temporales --------------------------------
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+coverage/
+.nyc_output/
+
+# ------------------------- Python / Jupyter ---------------------------------
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+notebooks/.ipynb_checkpoints/
+.venv/
+venv/
+
+# ------------------------- Docker / datos locales ---------------------------
+# Los volúmenes de este laboratorio son volúmenes nombrados de Docker
+# (stress-pgdata, stress-pgadmin-data), así que no aparecen como carpetas.
+# Si en algún momento usas bind mounts locales, ignóralos aquí:
+pgdata/
+pgadmin_data/
+
+# ------------------------- Editores / sistema -------------------------------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

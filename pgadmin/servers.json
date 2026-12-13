@@ -1,0 +1,14 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "PostgreSQL - Laboratorio de Estrés",
+      "Group": "Laboratorio",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "stressdb",
+      "Username": "stressuser",
+      "SSLMode": "prefer",
+      "Comment": "Servidor local del laboratorio. La contraseña es la de POSTGRES_PASSWORD."
+    }
+  }
+}

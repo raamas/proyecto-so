@@ -1,0 +1,44 @@
+# ============================================================================
+# OPCIÓN B: agregar SOLO stress-app a un docker-compose.yml existente
+# ----------------------------------------------------------------------------
+# No modifica postgres, pgadmin ni jupyter. Se usa como archivo de override:
+#
+#   docker compose -f docker-compose.yml -f compose-add-stress-app.yml up -d --build
+#
+# Requisitos:
+#   - El compose original debe definir un servicio llamado "postgres".
+#   - La red debe existir o llamarse "stress-net". Si tu red tiene otro
+#     nombre, cambia la sección "networks" al final.
+#   - Copia la carpeta ./stress-app junto a tu docker-compose.yml.
+# ============================================================================
+
+services:
+  stress-app:
+    build:
+      context: ./stress-app
+      dockerfile: Dockerfile
+    image: stress-app:latest
+    container_name: stress-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+      DATABASE_URL: postgres://${POSTGRES_USER:-stressuser}:${POSTGRES_PASSWORD:-stresspass}@postgres:5432/${POSTGRES_DB:-stressdb}
+      PG_POOL_MAX: "20"
+      SELF_BASE_URL: http://127.0.0.1:3000
+      TZ: America/Bogota
+    ports:
+      - "${STRESS_APP_PORT:-3001}:3000"
+    networks:
+      - stress-net
+    # cpus: "1.0"
+    # mem_limit: 1g
+
+networks:
+  stress-net:
+    name: stress-net
+    external: true

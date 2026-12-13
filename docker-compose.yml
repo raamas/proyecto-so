@@ -1,0 +1,180 @@
+# ============================================================================
+# Laboratorio: Servidor de Aplicaciones Bajo Estrés
+# ----------------------------------------------------------------------------
+# 4 contenedores que comparten los recursos de la misma máquina:
+#   postgres  -> base de datos (fuente de contención de CPU/RAM/disco/locks)
+#   pgadmin   -> administración visual de PostgreSQL
+#   jupyter   -> notebook de entrenamiento (PyTorch CPU) para generar carga
+#   stress-app-> Next.js con el dashboard y los 4 generadores de estrés
+#
+# IMPORTANTE: a propósito NO se definen límites de CPU/RAM. Esos límites se
+# aplican después con "docker update", que es parte del experimento.
+# ============================================================================
+
+name: stress-lab
+
+services:
+  # --------------------------------------------------------------------------
+  # 1. PostgreSQL 16
+  #    - Volumen persistente para no perder los datos entre reinicios.
+  #    - Credenciales parametrizadas con .env.
+  #    - max_connections=200 y pg_stat_statements habilitado.
+  # --------------------------------------------------------------------------
+  postgres:
+    image: postgres:16
+    container_name: postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-stressuser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-stresspass}
+      POSTGRES_DB: ${POSTGRES_DB:-stressdb}
+      TZ: America/Bogota
+    # Estos parámetros se pasan directamente al proceso "postgres".
+    # pg_stat_statements necesita shared_preload_libraries para funcionar.
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - max_connections=200
+      - -c
+      - pg_stat_statements.max=10000
+      - -c
+      - pg_stat_statements.track=all
+      - -c
+      - log_min_duration_statement=200
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Los scripts de esta carpeta solo se ejecutan cuando el volumen está
+      # vacío (primer arranque). Aquí se crea la extensión pg_stat_statements.
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # $$ evita que Docker Compose intente expandir la variable en el host.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - stress-net
+    # Límites DESACTIVADOS a propósito. Ejemplos para el experimento:
+    # cpus: "2.0"
+    # mem_limit: 2g
+
+  # --------------------------------------------------------------------------
+  # 2. pgAdmin 4
+  #    - Interfaz web en http://localhost:5050
+  #    - El servidor de PostgreSQL queda pre-registrado en servers.json
+  # --------------------------------------------------------------------------
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: pgadmin
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@stress.local}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin123}
+      # Modo escritorio: no exige una contraseña maestra adicional.
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+      TZ: America/Bogota
+    ports:
+      - "${PGADMIN_PORT:-5050}:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+      - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
+    networks:
+      - stress-net
+    # cpus: "1.0"
+    # mem_limit: 1g
+
+  # --------------------------------------------------------------------------
+  # 3. JupyterLab con PyTorch CPU
+  #    - Se construye desde ./jupyter/Dockerfile para controlar versiones.
+  #    - Los notebooks viven en ./notebooks (persistente y editable en el host).
+  #    - Token configurable con JUPYTER_TOKEN del .env.
+  # --------------------------------------------------------------------------
+  jupyter:
+    build:
+      context: ./jupyter
+      dockerfile: Dockerfile
+    image: stress-jupyter:latest
+    container_name: jupyter
+    restart: unless-stopped
+    environment:
+      JUPYTER_TOKEN: ${JUPYTER_TOKEN:-stress-token}
+      TZ: America/Bogota
+    ports:
+      - "${JUPYTER_PORT:-8888}:8888"
+    volumes:
+      - ./notebooks:/workspace
+    healthcheck:
+      # Comprobación TCP simple: el endpoint /api de Jupyter exige token.
+      test:
+        - CMD-SHELL
+        - python -c "import socket; socket.create_connection(('127.0.0.1', 8888), 3)"
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - stress-net
+    # cpus: "2.0"
+    # mem_limit: 4g
+
+  # --------------------------------------------------------------------------
+  # 4. Aplicación de estrés (Next.js 14)
+  #    - Dashboard en http://localhost:3001
+  #    - Container name fijo para usar "docker update --cpus ... stress-app"
+  # --------------------------------------------------------------------------
+  stress-app:
+    build:
+      context: ./stress-app
+      dockerfile: Dockerfile
+    image: stress-app:latest
+    container_name: stress-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+      # La URL se arma con las mismas variables de PostgreSQL.
+      DATABASE_URL: postgres://${POSTGRES_USER:-stressuser}:${POSTGRES_PASSWORD:-stresspass}@postgres:5432/${POSTGRES_DB:-stressdb}
+      PG_POOL_MAX: "${PG_POOL_MAX:-20}"
+      # El HTTP Flood se llama a sí mismo por loopback dentro del contenedor.
+      SELF_BASE_URL: http://127.0.0.1:3000
+      TZ: America/Bogota
+    ports:
+      - "${STRESS_APP_PORT:-3001}:3000"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - stress-net
+    # cpus: "1.0"
+    # mem_limit: 1g
+
+volumes:
+  pgdata:
+    name: stress-pgdata
+  pgadmin_data:
+    name: stress-pgadmin-data
+
+networks:
+  stress-net:
+    name: stress-net
+    driver: bridge
